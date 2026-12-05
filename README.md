@@ -1,11 +1,11 @@
-# 🌦 IoT Weather Station — a Security Testing Playground
+# 🌦 IoT Weather Station — Testing a System Before It Exists
 
 <p align="center">
   <a href="#">
     <img src="https://img.shields.io/badge/status-early--stage%20(WIP)-orange">
   </a>
   <a href="#">
-    <img src="https://img.shields.io/badge/focus-IoT%20security-blue">
+    <img src="https://img.shields.io/badge/focus-test%20automation%20%7C%20IoT-blue">
   </a>
   <a href="#">
     <img src="https://img.shields.io/badge/hardware-ESP32%20%7C%20Arduino-green">
@@ -15,20 +15,20 @@
   </a>
 </p>
 
-A hands-on weather station built to learn IoT security from the hardware up. The point isn't the weather — it's building a small but *realistic* IoT system (**sensor node → gateway → cloud**) that can later be attacked and hardened, layer by layer.
+A hands-on weather station built to learn how to test a whole IoT system, from the device to the cloud. The point isn't the weather — it's building a small but *realistic* IoT system (**sensor node → gateway → cloud**) together with its tests, and showing how to test parts that don't physically exist yet. Security testing comes later, on top of a system that is already built and tested.
 
-This repository is part of a *learn-in-public* journey documented on [**Testspective**](https://testspective.com/) — notes and experiments from a QA engineer who expanding his experience towards IoT security. It is a **learning project**, not a production system or a reference design. Expect rough edges, questions left open, and decisions revisited as I learn more.
+This repository is part of a *learn-in-public* journey documented on [**Testspective**](https://testspective.com/) — notes and experiments from a QA engineer who is expanding his experience towards IoT. It is a **learning project**, not a production system or a reference design. Expect rough edges, questions left open, and decisions revisited as I learn more.
 
 
 ## The idea
 
-I'm building a weather station, but the weather data is just the excuse. What I actually want is a physical IoT system I fully own and understand, so I can:
+I'm building a weather station, but the weather data is just the excuse. What I actually want is a complete system I fully own and understand — hardware, backend and tests — so I can:
 
-1. **Build it** — get real hardware working end to end (sensors → radio → broker → display).
-2. **Connect it** — add the IoT/network layer the way real devices do it.
-3. **Attack it** — map and probe its attack surface *on my own hardware*, without touching anyone else's systems.
+1. **Build it** — a full ecosystem: sensor node, gateway, broker, ingest service and database.
+2. **Test it** — automate tests from the start, including parts that don't exist yet, using a contract (JSON Schema) and a simulator in place of the missing hardware.
+3. **Attack it (later)** — map and probe its attack surface *on my own hardware*, without touching anyone else's systems. Not the current priority, but deliberately kept in the plan.
 
-The guiding principle is **layer by layer**: get working hardware first, add connectivity second, add security analysis third. Every build step is meant to carry at least one security observation, so the project keeps its security lens from the very beginning rather than bolting it on at the end.
+The guiding principle is **contract first, hardware later**: agree on what a message looks like, test everything against a simulated device, and then let the real hardware prove it passes the same tests. Security analysis is added as a later layer — as tests, too. Security observations are collected along the way (see [Security](#security-planned)), but they don't drive the order of work.
 
 ### Why a weather station?
 
@@ -38,127 +38,134 @@ Because its natural shape mirrors how a huge class of real IoT products is built
 - talking to a **gateway** that concentrates data and bridges it to IP,
 - which forwards everything to a **backend / "cloud."**
 
-That's the same node → gateway → cloud pattern you find in smart-home hubs (e.g. a Zigbee bulb → bridge → cloud) and in fleet-telematics gateways. The gateway is the point where everything concentrates — which also makes it the most interesting thing to attack. Recreating that pattern gives a realistic attack surface to learn on, safely and legally.
+That's the same node → gateway → cloud pattern you find in smart-home hubs (e.g. a Zigbee bulb → bridge → cloud) and in fleet-telematics gateways. The gateway is the point where a non-IP radio meets the network, so it is where a simulator and the real hardware have to behave identically — and, later, the most interesting thing to attack.
+
 
 ## Architecture
 
+```mermaid
+flowchart LR
+    node["<b>Sensor Node</b><br/>ESP32 #1<br/>BMP280, DHT11, LM35, photoresistor"]
+    gw["<b>Gateway</b><br/>ESP32 #2"]
+    lcd["<b>LCD Display</b><br/>Arduino Uno, LCD"]
+    sim["<b>Device Simulator</b><br/>Python"]
+    tests["<b>Tests</b><br/>pytest"]
+
+    subgraph server["<b>Ubuntu (later Raspberry Pi)</b>"]
+        broker["<b>Mosquitto</b><br/>MQTT broker"]
+        ingest["<b>Ingest</b><br/>Python, validate + store"]
+        db[("<b>Database</b><br/>SQLite")]
+        broker --> ingest --> db
+    end
+
+    node -->|ESP-NOW| gw
+    gw -->|UART| lcd
+    gw -->|"Wi-Fi, MQTT"| broker
+    sim -.->|MQTT| broker
+    tests -.-> sim
+    tests -.-> ingest
+
+    classDef real fill:#1d4ed8,stroke:#1e3a8a,color:#ffffff,stroke-width:2px
+    classDef test fill:#fbbf24,stroke:#b45309,color:#1c1917,stroke-width:3px,stroke-dasharray:6 4
+    class node,gw,lcd,broker,ingest,db real
+    class sim,tests test
+    style server fill:#f1f5f9,stroke:#475569,color:#0f172a,stroke-width:2px
 ```
-        ┌──────────────────────┐
-        │   Module 1 — NODE     │
-        │   ESP32 #1            │
-        │                       │
-        │  BMP280  (temp/press) │
-        │  DHT11   (humidity)   │
-        │  Photoresistor (light)│
-        │  LM35    (analog opt.)│
-        └──────────┬───────────┘
-                   │  ESP-NOW  (wireless, no IP)
-                   ▼
-        ┌──────────────────────┐            ┌───────────────────────────┐
-        │   Module 2 — GATEWAY  │  WiFi/     │   BACKEND / "CLOUD"        │
-        │   ESP32 #2            │  MQTT      │   Ubuntu PC (interim)      │
-        │                       ├───────────▶│   Mosquitto MQTT broker    │
-        │  ESP-NOW receiver     │            │   + storage + dashboard    │
-        │  WiFi/MQTT publisher  │            │                            │
-        │  UART out ──┐         │            │   → Raspberry Pi Zero 2 WH │
-        └─────────────┼────────┘            │     (planned migration)    │
-                      │ UART                 └───────────────────────────┘
-                      ▼
-        ┌──────────────────────┐
-        │   LOCAL DISPLAY       │
-        │   Arduino Uno + LCD    │
-        │   (buttons switch the │
-        │    on-screen view      │
-        │    only — the server   │
-        │    always gets the     │
-        │    full dataset)       │
-        └──────────────────────┘
-```
+
+Blue is the system itself, orange (dashed) is test tooling. The simulator stands in for the node and the gateway together: from the broker's point of view, only the message on the MQTT topic matters. *Ingest* is the service that takes data in: it subscribes to the broker, validates every message against the contract and stores the valid readings.
 
 **Roles**
 
-| Device | Role | Notes |
+| Component | Role | Notes |
 | --- | --- | --- |
 | **ESP32 #1** | Sensor node | Reads sensors, sends readings via ESP-NOW. USB-powered for now; batteries later. |
-| **ESP32 #2** | Gateway | Receives from the node, publishes to MQTT over WiFi, and pushes to the Uno over UART. The concentration point — and the primary attack target. |
+| **ESP32 #2** | Gateway | Receives from the node, publishes to MQTT over Wi-Fi, and pushes to the Uno over UART. Where the non-IP radio meets the network. |
 | **Arduino Uno** | Local display | Shows readings on the LCD. Physical buttons change the *view*, not what the server receives. |
-| **Ubuntu PC** | Backend / "cloud" | Runs the Mosquitto MQTT broker, stores and displays data. Interim stand-in for the Raspberry Pi. |
+| **Ubuntu PC** | Backend / "cloud" | Runs the Mosquitto MQTT broker, the ingest service and the database. Interim stand-in for the Raspberry Pi. |
 | **Raspberry Pi Zero 2 WH** | Backend (planned) | Ordered but delayed; migrating the backend onto it is planned as a future write-up. |
+| **Device simulator** (Python) | Test double | Stands in for the node and the gateway: publishes valid and deliberately broken messages to the broker. |
+| **Ingest** (Python) | Backend service | Subscribes to MQTT, validates messages against the contract, stores valid readings. |
 
 
-## Bill of materials
+## How the system is tested
 
-The list below is what actually goes into the station. Small passives and the display come from an Arduino starter kit — you don't have to buy them individually if you already own a kit.
+The system is built around one contract: the JSON message that ends up on the MQTT topic. Everything else can be swapped as long as the message matches it.
 
-### Core boards
+1. **Contract** — a JSON Schema describing a valid reading (fields, types, ranges taken from the sensors' datasheets), shared by the firmware, the simulator and the ingest service.
+2. **Simulator** — generates valid readings and deliberately broken ones (malformed JSON, missing fields, wrong types, out-of-range values, duplicates, late messages).
+3. **Validator** — the part of ingest that decides whether a message may be stored.
+4. **pytest** — runs the simulator and checks that valid data passes and invalid data is rejected.
+5. **CI** — the same tests run on every push, with no hardware attached.
 
-| Component | Qty | Role | Indicative price (PLN) |
+When the real node and gateway come online, they have to pass the same tests without changing them.
+
+| Component | Real | Simulated by | Status |
 | --- | --- | --- | --- |
-| ESP32-DevKitC (ESP-WROOM-32) | 2 | Sensor node + gateway | ~50 each → ~100 |
-| Arduino Uno Rev3 | 1 | Local LCD display | ~100 (original) / ~35 (compatible clone) |
-| Raspberry Pi Zero 2 WH *(planned)* | 1 | Backend migration target | ~80 |
+| Sensor node | ESP32 #1 | device simulator | sensors read, simulator planned |
+| Gateway | ESP32 #2 | device simulator | planned |
+| MQTT broker | Mosquitto | — | planned |
+| Ingest | Python service | — (system under test) | planned |
+| Database | SQLite | — | planned |
+| LCD display | Arduino Uno | — | planned |
 
-### Sensors
 
-| Component | Qty | Measures | Indicative price (PLN) |
-| --- | --- | --- | --- |
-| BMP280 (I²C/SPI) | 1 | Temperature + pressure | ~10–15 |
-| DHT11 | 1 | Humidity (+ rough temp) | ~8–12 |
-| LM35 *(optional)* | 1 | Analog temperature (ADC exercise) | ~6–10 |
-| Photoresistor (LDR) | 1 | Light intensity | ~1–2 |
+## Roadmap
 
-### Display, interface & prototyping *(typically from a starter kit)*
+Stage status only; the detailed plan lives outside this repository.
 
-| Component | Qty | Role | Indicative price (PLN) |
-| --- | --- | --- | --- |
-| LCD 16×2 (HD44780) | 1 | Local readout | starter-kit item |
-| Push buttons | few | Switch LCD view | starter-kit item |
-| Breadboard 830 pts | 1 | Prototyping | starter-kit item |
-| Jumper wires (M-M / M-F / F-F) | set | Wiring | starter-kit item |
-| Resistor assortment | set | Pull-ups, dividers, LEDs | starter-kit item |
+- [x] Sensor node reads BMP280, DHT11, photoresistor and LM35 ([`firmware/sensor-node`](firmware/sensor-node))
+- [ ] **E1** — contract (JSON Schema), device simulator, validator and the first pytest tests
+- [ ] **E2** — Mosquitto, ingest service and SQLite in Docker Compose, with integration tests
+- [ ] **E3** — GitHub Actions: tests run on every push
+- [ ] **E4** — real firmware: node (ESP-NOW sender) and gateway (ESP-NOW → MQTT, UART to the display); the hardware passes the same tests, PlatformIO build runs in CI
+- [ ] **E5** — security as tests: first a test that detects the problem, then the fix
+- [ ] **E6** — REST API for the stored readings
 
-### Rough total
-
-| Build option | Estimated cost (PLN) | ≈ EUR |
-| --- | --- | --- |
-| Components bought individually (excl. Pi) | ~250–350 | ~€60–80 |
-| Extended Arduino starter kit (~150–200) + 2× ESP32 (~100) + BMP280 (~12) | ~260–310 | ~€60–75 |
-
-> **Pricing note.** All figures are *indicative* — based on Polish retail (Botland) around mid-2026 — and will drift over time. Prices vary a lot between original and compatible parts: an original Arduino Uno runs ~100 PLN, while a compatible clone is ~35 PLN. Treat the total as an order-of-magnitude estimate, not a quote.
-> 
+Power management (LiPo, solar, charging, deep sleep) is intentionally deferred until the full data pipeline is stable.
 
 
 ## Software & stack
 
-- **Firmware:** Arduino framework / ESP-IDF on the ESP32s; standard Arduino on the Uno.
+- **Firmware:** Arduino framework / ESP-IDF on the ESP32s, built with PlatformIO; standard Arduino on the Uno.
+- **Backend and tests:** Python (the main language of the project), pytest, jsonschema, uv.
 - **Node ↔ gateway link:** ESP-NOW (lightweight, connectionless, no IP layer).
-- **Gateway ↔ backend:** WiFi + MQTT.
-- **Broker / backend:** Mosquitto on Ubuntu (interim), moving to Raspberry Pi.
+- **Gateway ↔ backend:** Wi-Fi + MQTT.
+- **Broker / backend:** Mosquitto on Ubuntu (interim), moving to Raspberry Pi; SQLite for storage.
 - **Gateway ↔ display:** UART.
+- **Infrastructure (planned):** Docker Compose, GitHub Actions.
+
+
+## Hardware
+
+Two ESP32-DevKitC boards (node and gateway), an Arduino Uno with a 16×2 LCD, and four sensors: BMP280, DHT11, photoresistor and an optional LM35. Small passives and the display come from an Arduino starter kit. The whole build is roughly 250–350 PLN; the full list with indicative prices is in [`hardware/bom.md`](hardware/bom.md).
 
 
 ## Repository structure
 
-Proposed layout — evolving as the project grows:
+Proposed layout — evolving as the project grows. Items marked *(planned)* don't exist yet.
 
 ```
 .
+├── contract/               # (planned) JSON Schema + example messages shared by firmware, simulator and ingest
 ├── experiments/            # small, self-contained learning experiments
 │   ├── exp-1.0-chip-id/    #   each is a standalone PlatformIO project
-│   └── exp-1.1-blink/
+│   ├── exp-1.1-barometer/
+│   ├── exp-1.2-dht11/
+│   ├── exp-1.3-photoresistor/
+│   └── exp-1.4-lm35/
 ├── firmware/
-│   ├── sensor-node/        # ESP32 #1 — sensors + ESP-NOW sender
-│   ├── gateway/            # ESP32 #2 — ESP-NOW receiver + MQTT + UART
-│   └── display-uno/        # Arduino Uno — LCD + buttons
-├── server/
-│   ├── mosquitto/          # broker config
-│   └── ingest/             # storage / dashboard scripts
+│   ├── sensor-node/        # ESP32 #1 — sensors (ESP-NOW sender planned)
+│   ├── gateway/            # (planned) ESP32 #2 — ESP-NOW receiver + MQTT + UART
+│   └── display-uno/        # (planned) Arduino Uno — LCD + buttons
+├── server/                 # (planned)
+│   ├── ingest/             #   validator, MQTT subscriber, storage
+│   ├── simulator/          #   device simulator
+│   ├── tests/              #   pytest
+│   └── mosquitto/          #   broker config
 ├── hardware/
-│   ├── wiring/             # wiring diagrams & pinouts
-│   └── bom.md              # detailed bill of materials
+│   ├── wiring/             # KiCad schematic of the sensor node + pinouts
+│   └── bom.md              # bill of materials
 ├── docs/
-│   ├── architecture.md     # data flow, module responsibilities
-│   ├── security-notes.md   # attack-surface observations per layer
 │   ├── conventional_commits.md  # commit message convention
 │   └── platformio.md       # pio CLI setup & daily commands (build/upload/monitor)
 ├── LICENSE
@@ -166,28 +173,15 @@ Proposed layout — evolving as the project grows:
 ```
 
 
-## Project status
+## Security (planned)
 
-**Early stage.** Currently focused on the hardware layer — getting sensors read reliably and the node → gateway → backend pipeline working over USB power. The IoT and security layers are added deliberately, on top of hardware that already works. Power management (LiPo, solar, charging, deep sleep) is intentionally deferred until the full data pipeline is stable.
+Security is not the current priority, but it stays part of the plan: the system is built so that it can be attacked and hardened later, on my own hardware. A few early observations (to be explored properly in later phases):
 
-Roughly, the sequence is:
-
-1. **Hardware layer** *(in progress)* — sensors, ESP-NOW node → gateway, UART display, MQTT to broker.
-2. **IoT layer** — networking, provisioning, OTA, the backend proper.
-3. **Security layer** — attack-surface mapping and hands-on testing across the stack.
-
-
-## Security notes
-
-Even during the hardware phase, the design keeps a security lens. A few early observations (to be explored properly in later phases):
-
-- **The gateway is the crown jewel.** It's where data concentrates and where the jump from a non-IP radio (ESP-NOW) to IP (WiFi/MQTT) happens — the natural primary target, isomorphic to real hub-and-cloud IoT systems.
+- **The gateway is the crown jewel.** It's where data concentrates and where the jump from a non-IP radio (ESP-NOW) to IP (Wi-Fi/MQTT) happens — the natural primary target, isomorphic to real hub-and-cloud IoT systems.
 - **Attack surface to probe later:** the ESP-NOW link (pairing, encryption defaults), MQTT (authentication, topic access control, TLS or lack of it), the UART channel, and OTA/provisioning as update-path vectors.
-- **A concrete hardware gotcha — ADC2 vs ADC1.** On the ESP32, ADC2 becomes unreliable while WiFi is active, returning garbage values. Analog sensors (photoresistor, LM35, and any future battery-voltage divider) must therefore be wired to **ADC1 pins (GPIO 32–39)**. Worth flagging because it's the kind of quiet failure mode that produces "impossible" readings and eats hours of
-debugging. (ADC non-linearity and the need for a voltage divider when measuring battery voltage are related caveats.)
+- **Security as tests (E5):** every finding starts as a test that detects the problem; only then comes the fix.
 
 > Scope: this is defensive, educational work on my own hardware. Nothing here is meant to target systems I don't own.
-> 
 
 
 ## A note on the "learn in public" framing

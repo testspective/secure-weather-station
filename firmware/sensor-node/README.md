@@ -50,3 +50,7 @@ Voltage divider, LDR on the high side: `3V3 ──[ LDR ]── GPIO34 ──[ 1
 | VCC (flat side, pin 1) | 5V / VIN *(not 3V3 — LM35 needs ≥4V)* |
 | GND (pin 3) | GND |
 | OUT (pin 2) | GPIO35 |
+
+## Hardware gotcha — ADC2 vs ADC1
+
+On the ESP32, ADC2 becomes unreliable while Wi-Fi is active and returns garbage values. Analog sensors (photoresistor, LM35 and any future battery-voltage divider) must therefore be wired to **ADC1 pins (GPIO 32–39)**. It is the kind of quiet failure that produces "impossible" readings and eats hours of debugging. (ADC non-linearity and the need for a voltage divider when measuring battery voltage are related caveats.)
