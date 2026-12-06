@@ -150,9 +150,7 @@ Proposed layout — evolving as the project grows. Items marked *(planned)* don'
 ├── experiments/            # small, self-contained learning experiments
 │   ├── exp-1.0-chip-id/    #   each is a standalone PlatformIO project
 │   ├── exp-1.1-barometer/
-│   ├── exp-1.2-dht11/
-│   ├── exp-1.3-photoresistor/
-│   └── exp-1.4-lm35/
+│   └── ...                 # Future experiments
 ├── firmware/
 │   ├── sensor-node/        # ESP32 #1 — sensors (ESP-NOW sender planned)
 │   ├── gateway/            # (planned) ESP32 #2 — ESP-NOW receiver + MQTT + UART
